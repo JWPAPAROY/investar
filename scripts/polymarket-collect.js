@@ -100,23 +100,19 @@ async function getJson(url) {
     return;
   }
 
-  // ② 시장별 YES 토큰 일별 가격. 닫힌 시장은 interval=max 가 비는 경우가 있어 시작·끝 시각을 직접 준다.
+  // ② 시장별 YES 토큰 일별 가격 — interval=max&fidelity=1440 한 번이면 닫힌 시장도 전체 기간이 온다.
+  //   (2026-12-03 --probe 실측: startTs/endTs 는 구간이 약 2주를 넘으면 400 'interval is too long')
   const out = fs.createWriteStream(path.join(OUT, 'history.jsonl'));
   let ok = 0, empty = 0, fail = 0;
   for (const [i, m] of markets.entries()) {
-    const s = Math.floor(Date.parse(m.start || '2020-01-01') / 1000) || 1577836800;
-    const e = Math.min(Math.floor(Date.parse(m.end || '') / 1000) || Infinity, Math.floor(Date.now() / 1000));
     let h = [];
     try {
-      // 한 번에 너무 긴 구간은 거절될 수 있어 90일씩 나눠 받는다
-      for (let a = s; a < e; a += 90 * 86400) {
-        const j = await getJson(`https://clob.polymarket.com/prices-history?market=${m.yes}&startTs=${a}&endTs=${Math.min(a + 90 * 86400, e)}&fidelity=1440`);
-        for (const p of (j && j.history) || []) h.push([p.t, p.p]);
-        await sleep(120);
-      }
+      const j = await getJson(`https://clob.polymarket.com/prices-history?market=${m.yes}&interval=max&fidelity=1440`);
+      for (const p of (j && j.history) || []) h.push([p.t, p.p]);
+      await sleep(150);
     } catch (err) {
       if (err.fatal) throw err;
-      fail++; console.log(`  실패 ${m.q}: ${err.message}`); continue;
+      fail++; if (fail <= 30) console.log(`  실패 ${m.q}: ${err.message}`); continue;
     }
     const seen = new Set(); h = h.filter(([t]) => !seen.has(t) && seen.add(t)).sort((x, y) => x[0] - y[0]);
     if (h.length) ok++; else empty++;

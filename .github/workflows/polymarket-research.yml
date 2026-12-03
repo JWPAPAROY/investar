@@ -13,7 +13,7 @@ on:
       mode:
         description: 'probe = 요청 방식 진단만, full = 전체 수집'
         required: false
-        default: 'probe'
+        default: 'full'
 
 permissions:
   contents: read
@@ -32,7 +32,7 @@ jobs:
           if [ "$MODE" = "full" ]; then node scripts/polymarket-collect.js --out=out/polymarket
           else node scripts/polymarket-collect.js --out=out/polymarket --probe; fi
         env:
-          MODE: ${{ github.event.inputs.mode || 'probe' }}
+          MODE: ${{ github.event.inputs.mode || 'full' }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
