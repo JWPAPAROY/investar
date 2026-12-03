@@ -9,6 +9,11 @@ on:
     branches: [research/polymarket]
     paths: [scripts/polymarket-collect.js, .github/workflows/polymarket-research.yml]
   workflow_dispatch:
+    inputs:
+      mode:
+        description: 'probe = 요청 방식 진단만, full = 전체 수집'
+        required: false
+        default: 'probe'
 
 permissions:
   contents: read
@@ -23,7 +28,11 @@ jobs:
         with:
           node-version: '22'
       - name: Collect
-        run: node scripts/polymarket-collect.js --out=out/polymarket
+        run: |
+          if [ "$MODE" = "full" ]; then node scripts/polymarket-collect.js --out=out/polymarket
+          else node scripts/polymarket-collect.js --out=out/polymarket --probe; fi
+        env:
+          MODE: ${{ github.event.inputs.mode || 'probe' }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

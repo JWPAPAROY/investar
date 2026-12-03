@@ -17,6 +17,7 @@ const path = require('path');
 const arg = k => { const a = process.argv.find(x => x.startsWith(`--${k}=`)); return a ? a.slice(k.length + 3) : null; };
 const OUT = arg('out') || 'out/polymarket';
 const LIST_ONLY = process.argv.includes('--list-only');
+const PROBE = process.argv.includes('--probe');   // 가격 이력 요청 방식 진단(닫힌 시장 몇 개에 여러 방식을 대 본다)
 const MIN_VOL = +(arg('min-vol') || 100000);
 const TAGS = ['economy', 'fed-rates', 'fed', 'tariffs', 'trade-war', 'recession', 'inflation', 'geopolitics', 'china', 'south-korea', 'north-korea', 'ai', 'oil'];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -29,9 +30,9 @@ async function getJson(url) {
       if (r.status === 429) wait = Math.max(wait, (+r.headers.get('retry-after') || 10) * 1000);
       if (r.status === 451) throw Object.assign(new Error('451 지역 차단 — 미국 러너에서 실행할 것'), { fatal: true });
       if (r.status === 422) throw Object.assign(new Error('HTTP 422'), { status: 422 });
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      if (!r.ok) { const body = (await r.text()).slice(0, 160).replace(/\s+/g, ' '); throw Object.assign(new Error(`HTTP ${r.status} ${body}`), { status: r.status }); }
       return await r.json();
-    } catch (e) { if (e.fatal || e.status === 422 || i === 4) throw e; await sleep(wait); }
+    } catch (e) { if (e.fatal || e.status === 422 || e.status === 400 || i === 4) throw e; await sleep(wait); }
   }
 }
 
@@ -68,9 +69,36 @@ async function getJson(url) {
   }
   const evs = [...events.values()].sort((a, b) => (a.start || '').localeCompare(b.start || ''));
   fs.writeFileSync(path.join(OUT, 'events.json'), JSON.stringify(evs));
-  const markets = evs.flatMap(e => e.markets.map(m => ({ ...m, event: e.id })));
-  console.log(`이벤트 ${evs.length}, 시장 ${markets.length} (거래액 $${MIN_VOL.toLocaleString()} 이상 이벤트)`);
+  const all = evs.flatMap(e => e.markets.map(m => ({ ...m, event: e.id })));
+  // 발언 맞히기('Will Powell say …')·언급 횟수 시장은 거시 확률이 아니라 잡음이라 뺀다
+  const markets = all.filter(m => m.volume >= MIN_VOL && !/\bsays?\b|mention|times during/i.test(m.q));
+  console.log(`이벤트 ${evs.length}, 시장 ${all.length} → 시장 거래액 $${MIN_VOL.toLocaleString()} 이상·발언류 제외 ${markets.length}`);
   if (LIST_ONLY) return;
+
+  if (PROBE) {
+    const closed = markets.filter(m => m.closed && m.end).slice(-4);
+    const open = markets.filter(m => !m.closed).slice(0, 2);
+    for (const m of [...closed, ...open]) {
+      const s = Math.floor(Date.parse(m.start) / 1000), e = Math.floor(Date.parse(m.end) / 1000) || Math.floor(Date.now() / 1000);
+      console.log(`\n■ ${m.q} | closed=${m.closed} | ${m.start} ~ ${m.end} | 거래액 $${Math.round(m.volume).toLocaleString()}`);
+      const tries = [
+        `interval=max&fidelity=1440`,
+        `interval=max&fidelity=60`,
+        `interval=all&fidelity=1440`,
+        `startTs=${s}&endTs=${Math.min(s + 90 * 86400, e)}&fidelity=1440`,
+        `startTs=${s}&endTs=${Math.min(s + 14 * 86400, e)}&fidelity=60`,
+        `startTs=${s}&endTs=${Math.min(s + 7 * 86400, e)}&fidelity=60`,
+        `startTs=${s}&fidelity=1440`,
+        `startTs=${e - 30 * 86400}&endTs=${e}&fidelity=720`,
+      ];
+      for (const q of tries) {
+        try { const j = await getJson(`https://clob.polymarket.com/prices-history?market=${m.yes}&${q}`); const h = (j && j.history) || []; console.log(`  OK  ${q} -> ${h.length}점${h.length ? ' ' + new Date(h[0].t * 1000).toISOString().slice(0, 10) + '~' + new Date(h.at(-1).t * 1000).toISOString().slice(0, 10) : ''}`); }
+        catch (err) { console.log(`  ERR ${q} -> ${err.message}`); }
+        await sleep(300);
+      }
+    }
+    return;
+  }
 
   // ② 시장별 YES 토큰 일별 가격. 닫힌 시장은 interval=max 가 비는 경우가 있어 시작·끝 시각을 직접 준다.
   const out = fs.createWriteStream(path.join(OUT, 'history.jsonl'));
