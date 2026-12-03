@@ -28,9 +28,10 @@ async function getJson(url) {
       const r = await fetch(url, { signal: AbortSignal.timeout(30000) });
       if (r.status === 429) wait = Math.max(wait, (+r.headers.get('retry-after') || 10) * 1000);
       if (r.status === 451) throw Object.assign(new Error('451 지역 차단 — 미국 러너에서 실행할 것'), { fatal: true });
+      if (r.status === 422) throw Object.assign(new Error('HTTP 422'), { status: 422 });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       return await r.json();
-    } catch (e) { if (e.fatal || i === 4) throw e; await sleep(wait); }
+    } catch (e) { if (e.fatal || e.status === 422 || i === 4) throw e; await sleep(wait); }
   }
 }
 
@@ -42,7 +43,9 @@ async function getJson(url) {
   for (const tag of TAGS) {
     for (const closed of ['true', 'false']) {
       for (let off = 0; off <= 20000; off += 100) {
-        const ev = await getJson(`https://gamma-api.polymarket.com/events?tag_slug=${tag}&closed=${closed}&limit=100&offset=${off}`);
+        let ev;
+        try { ev = await getJson(`https://gamma-api.polymarket.com/events?tag_slug=${tag}&closed=${closed}&limit=100&offset=${off}`); }
+        catch (e) { if (e.status !== 422) throw e; console.log(`  ${tag} closed=${closed}: offset ${off} 에서 422 — 이 주제는 여기까지`); break; }
         if (!Array.isArray(ev) || !ev.length) break;
         for (const e of ev) {
           if ((+e.volume || 0) < MIN_VOL) continue;
