@@ -1,0 +1,27 @@
+name: gtrends-research
+# 테마 레이더 검출률 연구 — 구글 트렌드 급상승 검색어 과거분 (research/gtrends 브랜치 전용, artifact 만 남김)
+on:
+  push:
+    branches: [research/gtrends]
+    paths: [scripts/gtrends-rising-collect.js, .github/workflows/gtrends-research.yml]
+  workflow_dispatch:
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/gtrends-rising-collect.js --shard=${{ matrix.shard }} --shards=10 --out=out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gtrends-${{ matrix.shard }}
+          path: out/
+          retention-days: 30
