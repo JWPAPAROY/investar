@@ -1,0 +1,31 @@
+# 구글 트렌드 일별 인기 검색어 (2026-12-04) — 미국·한국 RSS → Supabase trend_daily
+#
+# scripts/collect-trend-daily.js. 그날 받지 않으면 사라지는 출처라 매일 쌓는다(테마 레이더 원자료).
+# RSS 한 번에 10건 안팎이라 하루 4번(KST 03·09·15·21시 17분). 같은 항목은 한 번만 저장된다.
+# 화면·매매 신호 없음. 테이블은 supabase-trend-daily.sql.
+name: trend-daily
+
+on:
+  schedule:
+    - cron: '17 0,6,12,18 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - run: npm ci
+      - name: Collect trending searches
+        run: node scripts/collect-trend-daily.js
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
