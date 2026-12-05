@@ -9,7 +9,7 @@
  * 워크플로: .github/workflows/theme-radar.yml (매달 5일 — 지난달 조회수가 확정된 뒤)
  * 필요한 시크릿: SUPABASE_URL, SUPABASE_ANON_KEY, NAVER_API_ID, NAVER_API_SECRET (네이버 데이터랩 = ncloud NAVER API HUB 키)
  */
-require('dotenv').config({ path: require('path').resolve(__dirname, '../.env') });
+try { require('dotenv').config({ path: require('path').resolve(__dirname, '../.env') }); } catch { /* 러너의 수집 단계는 npm ci 없이 돈다 — 환경변수는 워크플로가 넣는다 */ }
 const fs = require('fs'), path = require('path');
 const R = require('../backend/themeRadar');
 
