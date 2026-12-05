@@ -1,0 +1,87 @@
+# 테마 레이더 — 해외 성장 → 국내 (2026-12-05) — backend/themeRadar.js, scripts/collect-theme-radar.js
+#
+# 매달 5일(지난달 위키 월간 조회수가 확정된 뒤). 화면 표시용 월간 집계라 스케줄 지연은 무해하다.
+#   pool  : 위키데이터 후보 목록 갱신(올해·작년 출시분 + 날짜 없는 분류). 실패한 분류는 저장된 목록(data/theme-radar-pool.json) 유지
+#   views : 영어 위키 월간 조회수 — 위키미디어 API 가 IP당 초당 ~0.5회라 러너 20개로 나눈다(각 25~40분)
+#   build : 신호·국내 검색어(위키데이터)·네이버 월간 검색량(대상 ~1,700회, 무료 한도 30,000/월)·과거 비율 → macro_snapshot 'theme_radar'
+# 시크릿: SUPABASE_URL, SUPABASE_ANON_KEY, NAVER_API_ID, NAVER_API_SECRET
+name: theme-radar
+
+on:
+  schedule:
+    - cron: '30 0 5 * *'   # 매달 5일 09:30 KST
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pool:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node scripts/collect-theme-radar.js --pool --out=out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: radar-pool
+          path: out/pool.json
+          retention-days: 7
+
+  views:
+    needs: pool
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: radar-pool
+          path: pool
+      - name: Collect monthly pageviews
+        run: |
+          POOL=data/theme-radar-pool.json
+          [ -f pool/pool.json ] && POOL=pool/pool.json
+          node scripts/collect-theme-radar.js --views --shard=${{ matrix.shard }} --shards=20 --poolfile=$POOL --out=out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: radar-views-${{ matrix.shard }}
+          path: out/
+          retention-days: 7
+
+  build:
+    needs: views
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: radar-*
+          path: radar
+      - name: Build theme radar
+        run: node scripts/collect-theme-radar.js --build --dir=radar
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          NAVER_API_ID: ${{ secrets.NAVER_API_ID }}
+          NAVER_API_SECRET: ${{ secrets.NAVER_API_SECRET }}

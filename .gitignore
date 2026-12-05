@@ -24,6 +24,7 @@ logs/
 # 데이터 파일 (실시간 추적 데이터)
 data/*.json
 !data/.gitkeep
+!data/theme-radar-pool.json
 
 # Debug & Test Scripts
 debug-*.js

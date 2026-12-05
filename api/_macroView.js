@@ -87,4 +87,18 @@ async function sensView(req, res) {
   }
 }
 
-module.exports = { macroView, sensView };
+// 테마 레이더 — 해외 성장 → 국내 (2026-12-05, backend/themeRadar.js). 월 1회 수집, 목록이 커서 시장 흐름과 따로 받는다.
+//   GET /api/screening/prediction?view=radar
+async function radarView(res) {
+  if (!supabase) return res.status(500).json({ success: false, error: 'Supabase 미설정' });
+  try {
+    const { data, error } = await supabase.from('macro_snapshot').select('data, updated_at').eq('id', 'theme_radar').maybeSingle();
+    if (error) throw new Error(error.message);
+    res.setHeader('Cache-Control', 's-maxage=3600, stale-while-revalidate=86400');
+    return res.status(200).json({ success: true, radar: data ? { ...data.data, updatedAt: data.updated_at } : null });
+  } catch (e) {
+    return res.status(500).json({ success: false, error: e.message });
+  }
+}
+
+module.exports = { macroView, sensView, radarView };

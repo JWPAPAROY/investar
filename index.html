@@ -1076,6 +1076,98 @@
       );
     }
 
+    // 테마 레이더 — 해외 성장 → 국내 (backend/themeRadar.js, macro_snapshot 'theme_radar', 월 1회)
+    //   화면의 비율은 전부 수집기가 과거 신호로 매달 다시 센 값(LAG_VERDICT 와 같은 계산)
+    const RADAR_GRP = { game: '게임', tech: '소프트웨어·AI·웹', company: '기업', culture: '밈·음식·문화', other: '기타' };
+    function MiniLine({ values, color, height = 28 }) {
+      const n = values.length, max = Math.max(...values, 1e-9);
+      const pts = values.map((v, i) => `${(i / Math.max(1, n - 1)) * 100},${height - (v / max) * (height - 2) - 1}`).join(' ');
+      return <svg viewBox={`0 0 100 ${height}`} preserveAspectRatio="none" className="w-full" style={{ height }}><polyline points={pts} fill="none" stroke={color} strokeWidth="1.5" vectorEffect="non-scaling-stroke" /></svg>;
+    }
+    function ThemeRadar({ apiBaseUrl }) {
+      const [r, setR] = useState(null);
+      const [st, setSt] = useState('wait');
+      const [grp, setGrp] = useState('all');
+      const [open, setOpen] = useState(null);
+      useEffect(() => {
+        let alive = true;
+        fetch(`${apiBaseUrl}/screening/prediction?view=radar`).then(x => x.json()).then(j => { if (alive && j.success) setR(j.radar); }).catch(() => {});
+        return () => { alive = false; };
+      }, []);
+      if (!r?.items) return null;
+      const ym = m => `${m.slice(0, 4)}-${m.slice(4)}`;
+      const k = v => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `${Math.round(v / 1e3)}K` : String(v));
+      const ST = {
+        wait: { label: '국내 아직', test: x => x.status === 'pending' || x.status === 'not_arrived' },
+        arrived: { label: '국내 증가', test: x => x.status === 'arrived' },
+        kr_first: { label: '국내가 먼저', test: x => x.status === 'kr_first' },
+        all: { label: '전체', test: () => true },
+      };
+      const rows = r.items.filter(ST[st].test).filter(x => grp === 'all' || x.grp === grp);
+      const all = r.rates?.all;
+      const badge = x => x.status === 'pending' ? <span className="text-amber-700 bg-amber-50 border border-amber-200 rounded px-1">국내 아직 · {x.elapsed}개월째</span>
+        : x.status === 'not_arrived' ? <span className="text-gray-600 bg-gray-50 border border-gray-200 rounded px-1">{r.h}개월 지나도 국내 증가 없음</span>
+        : x.status === 'arrived' ? <span className="text-red-700 bg-red-50 border border-red-200 rounded px-1">국내 증가 {x.arrivedAfter}개월 뒤</span>
+        : <span className="text-blue-700 bg-blue-50 border border-blue-200 rounded px-1">국내가 {x.krBefore}개월 먼저</span>;
+      const cnt = Object.fromEntries(Object.entries(ST).map(([key, s]) => [key, r.items.filter(s.test).filter(x => grp === 'all' || x.grp === grp).length]));
+      return (
+        <MacroSection title="🛰️ 해외 성장 → 국내" asOf={`${ym(r.asOf)}까지 월간 · 후보 ${r.pool.toLocaleString()}개 · ${String(r.updatedAt || '').slice(0, 10)} 갱신`}>
+          {all && (
+            <div className="bg-white rounded-xl border border-gray-200 p-3 mb-2">
+              <div className="text-xs font-semibold text-gray-700">지난 신호의 국내 결과 <span className="font-normal text-gray-500">(2017-01 ~ {r.h}개월 지난 신호 {all.signals.toLocaleString()}건, 대상 {all.targets.toLocaleString()}개)</span></div>
+              <table className="w-full text-xs mt-1 tabular-nums">
+                <thead><tr className="text-gray-500"><th className="text-left font-normal py-0.5">분야</th><th className="text-right font-normal">신호 뒤 {r.h}개월 안 국내 증가</th><th className="text-right font-normal">신호 전 {r.h}개월에 국내 먼저</th><th className="text-right font-normal">평상시 달</th></tr></thead>
+                <tbody>
+                  {['all', 'game', 'tech', 'company', 'culture'].filter(g => r.rates[g]).map(g => (
+                    <tr key={g} className={`border-t border-gray-50 ${g === 'all' ? 'font-semibold' : ''}`}>
+                      <td className="py-0.5">{g === 'all' ? '전체' : RADAR_GRP[g]} <span className="text-gray-400 font-normal">{r.rates[g].targets}</span></td>
+                      <td className="text-right text-red-600">{r.rates[g].follow}%</td>
+                      <td className="text-right text-blue-600">{r.rates[g].lead}%</td>
+                      <td className="text-right text-gray-500">{r.rates[g].quiet}%</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <div className="flex flex-wrap gap-1 mb-1">
+            {Object.entries(ST).map(([key, s]) => <button key={key} onClick={() => setSt(key)} className={`text-xs px-2 py-0.5 rounded-full border ${st === key ? 'bg-gray-800 text-white border-gray-800' : 'bg-white text-gray-600 border-gray-200'}`}>{s.label} {cnt[key]}</button>)}
+          </div>
+          <div className="flex flex-wrap gap-1 mb-2">
+            {['all', 'game', 'tech', 'company', 'culture'].map(g => <button key={g} onClick={() => setGrp(g)} className={`text-[11px] px-2 py-0.5 rounded-full border ${grp === g ? 'bg-gray-200 text-gray-900 border-gray-300' : 'bg-white text-gray-500 border-gray-200'}`}>{g === 'all' ? '전 분야' : RADAR_GRP[g]}</button>)}
+          </div>
+          {rows.length === 0 ? <div className="text-xs text-gray-400">최근 12개월 신호 중 해당 없음</div> : (
+            <ul className="bg-white rounded-xl border border-gray-200 divide-y divide-gray-50">
+              {rows.map(x => {
+                const id = x.t + x.sig;
+                return (
+                  <li key={id} className="px-2 py-1.5">
+                    <button onClick={() => setOpen(open === id ? null : id)} className="w-full text-left text-xs">
+                      <div className="flex items-baseline gap-2">
+                        <span className="text-gray-400 w-3">{open === id ? '▾' : '▸'}</span>
+                        <b className="text-gray-900 min-w-0 truncate">{x.ko || x.t}</b>
+                        {x.ko && <span className="text-gray-400 truncate hidden md:inline">{x.t}</span>}
+                        <span className="ml-auto shrink-0 text-[11px]">{badge(x)}</span>
+                      </div>
+                      <div className="pl-5 text-[11px] text-gray-500 tabular-nums">{RADAR_GRP[x.grp]} · 해외 신호 {ym(x.sig)} ({x.arm === 'fast' ? '6개월 전 대비' : '1년 전 대비'} {x.mult}배, 월 {k(x.L)}회)</div>
+                    </button>
+                    {open === id && (
+                      <div className="pl-5 pr-1 pt-1 grid grid-cols-2 gap-2 text-[11px] text-gray-500">
+                        <div>영어 위키 월간 조회수<MiniLine values={x.en} color="#64748b" /></div>
+                        <div>네이버 검색량(유튜브 최고 달 = 100)<MiniLine values={x.kr} color="#dc2626" /></div>
+                        <div className="col-span-2 text-gray-400">{ym(r.months[0])} ~ {ym(r.months[r.months.length - 1])} · 국내 검색어: {x.kws.join(', ')}</div>
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <div className="text-[11px] text-gray-500 mt-1">해외 신호 = 영어 위키 월간 조회수 3개월 평균이 월 1.5만회 이상이면서 6개월 전의 3배 또는 1년 전의 2.5배가 된 첫 달 · 국내 증가 = 네이버 검색량이 신호 전 6개월 평균의 3배 이상인 달 · 신호 시작이 최근 12개월인 것</div>
+        </MacroSection>
+      );
+    }
+
     function MacroPanel({ apiBaseUrl }) {
       const [data, setData] = useState(null);
       const [err, setErr] = useState(null);
@@ -1149,7 +1241,7 @@
         <div className="mt-6 space-y-4">
           <div className="bg-gradient-to-r from-slate-700 to-slate-900 rounded-xl p-4 md:p-5 text-white">
             <h2 className="text-xl md:text-2xl font-bold">🧭 큰 흐름</h2>
-            <p className="text-slate-300 text-xs md:text-sm mt-1">연준 · 월가 흐름 · 월가 시각 · 금리와 주가 · 업종 · 민감도 · 일정 · 정책. 매일 1회 갱신되는 실측치이며 매매 신호가 아닙니다.</p>
+            <p className="text-slate-300 text-xs md:text-sm mt-1">연준 · 월가 흐름 · 해외 성장 → 국내 · 월가 시각 · 금리와 주가 · 업종 · 민감도 · 일정 · 정책. 매일 1회(해외 성장은 매달) 갱신되는 실측치이며 매매 신호가 아닙니다.</p>
             {chips.length > 0 && (
               <div className="flex flex-wrap gap-1.5 mt-3">
                 {chips.map(c => <span key={c} className="text-[11px] md:text-xs bg-white/10 border border-white/20 rounded-full px-2 py-0.5">{c}</span>)}
@@ -1259,6 +1351,7 @@
           )}
 
           {data.streetFlow?.recent && <StreetFlow sf={data.streetFlow} />}
+          <ThemeRadar apiBaseUrl={apiBaseUrl} />
           {data.street?.length > 0 && <StreetViews rows={data.street} flows={data.flows} />}
 
           {regime && (
