@@ -55,3 +55,6 @@ data/*.jsonl
 
 # DART 다중회사 주요계정 캐시 (build-kospi-valuation.js, 재수집 가능)
 data/dart-multi/
+
+# 해외→국내 시차 판정 원자료 (scripts/lag-verdict.js, 재수집 가능)
+data/lag/
