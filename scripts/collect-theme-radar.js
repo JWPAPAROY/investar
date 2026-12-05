@@ -2,8 +2,8 @@
  * 테마 레이더 — 해외 성장 → 국내 수집 (2026-12-05) — backend/themeRadar.js 설명 참고
  *
  *   node scripts/collect-theme-radar.js --pool --out=DIR                     후보 목록 갱신(위키데이터, 실패한 분류는 저장된 목록 유지)
- *   node scripts/collect-theme-radar.js --views --shard=i --shards=N --poolfile=FILE --out=DIR
- *                                                                            영어 위키 월간 조회수(위키미디어 API 는 IP당 초당 ~0.5회 → 러너 여러 개)
+ *   node scripts/collect-theme-radar.js --views --poolfile=FILE --out=DIR [--deadline=분]
+ *                                                                            영어 위키 월간 조회수(위키미디어 API 한도 안, 러너 1개, 이어 받기)
  *   node scripts/collect-theme-radar.js --build --dir=DIR [--dry]            신호·국내 검색어·네이버·과거 비율 → macro_snapshot 'theme_radar'
  *
  * 워크플로: .github/workflows/theme-radar.yml (매달 5일 — 지난달 조회수가 확정된 뒤)
@@ -50,10 +50,18 @@ async function pool(out) {
   console.log('후보', Object.keys(pl).length, '실패 분류', fail);
 }
 
-async function views(shard, shards, poolFile, out) {
+// 러너 1개가 위키미디어 한도 안(요청 간격 1.1초 이상, 429 면 늦춤)에서 받는다. 러너를 여러 개 띄워 IP 한도를 나누지 말 것 —
+// 2026-12-05 러너 20개로 받다가 GitHub 계정이 제한됐다. 1.4만 건 ≈ 4.5시간.
+// 이어 받기: out 에 같은 달 파일이 있으면 받은 문서는 건너뛴다(워크플로가 actions/cache 로 보존). --deadline=분 이 지나면 저장하고 끝낸다.
+async function views(shard, shards, poolFile, out, deadlineMin) {
   const pl = JSON.parse(fs.readFileSync(poolFile || POOL_FILE, 'utf8'));
   const last = lastMonth(), titles = Object.keys(pl).sort().filter((_, i) => i % shards === shard);
-  let next = 0, pace = 1100, fail = 0; const res = {};
+  const file = path.join(out, `views-${shard}.json`), metaFile = path.join(out, `views-${shard}.month`);
+  const res = fs.existsSync(file) && fs.existsSync(metaFile) && fs.readFileSync(metaFile, 'utf8').trim() === last ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+  const todo = titles.filter(t => !res[t]), stopAt = deadlineMin ? Date.now() + deadlineMin * 60000 : Infinity;
+  console.log(`${last}: 받아 둔 것 ${titles.length - todo.length}, 남은 것 ${todo.length}`);
+  const save = () => { fs.mkdirSync(out, { recursive: true }); fs.writeFileSync(file, JSON.stringify(res)); fs.writeFileSync(metaFile, last); };
+  let next = 0, pace = 1100, fail = 0, n = 0;
   async function get(u) {
     for (let i = 0; i < 8; i++) {
       const now = Date.now(); if (next > now) await sleep(next - now); next = Date.now() + pace;
@@ -65,15 +73,16 @@ async function views(shard, shards, poolFile, out) {
     }
     throw new Error('fail');
   }
-  for (const t of titles) {
+  for (const t of todo) {
+    if (Date.now() > stopAt) { console.log('시간 한도 — 여기까지 저장하고 다음 실행에서 이어 받는다'); break; }
     try {
       const j = await get(`https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article/en.wikipedia/all-access/user/${encodeURIComponent(t.replace(/ /g, '_'))}/monthly/2015070100/${last}0100`);
       const o = {}; for (const it of j?.items || []) o[it.timestamp.slice(0, 6)] = it.views; res[t] = o;
     } catch { fail++; }
+    if (++n % 500 === 0) { save(); console.log(`  ${n}/${todo.length} (간격 ${Math.round(pace)}ms, 실패 ${fail})`); }
   }
-  fs.mkdirSync(out, { recursive: true }); fs.writeFileSync(path.join(out, `views-${shard}.json`), JSON.stringify(res));
-  console.log(`조각 ${shard}: ${Object.keys(res).length}/${titles.length}, 실패 ${fail}`);
-  if (fail > titles.length * 0.05) process.exit(1);
+  save();
+  console.log(`조각 ${shard}: ${titles.filter(t => res[t]).length}/${titles.length}, 이번 실패 ${fail}`);
 }
 
 async function wikidata(qids) {
@@ -180,7 +189,7 @@ async function build(dir, dry) {
 
 (async () => {
   if (arg('pool')) await pool(arg('out') || 'out');
-  else if (arg('views')) await views(+arg('shard') || 0, +arg('shards') || 1, arg('poolfile'), arg('out') || 'out');
+  else if (arg('views')) await views(+arg('shard') || 0, +arg('shards') || 1, arg('poolfile'), arg('out') || 'out', +arg('deadline') || 0);
   else if (arg('build')) await build(arg('dir'), !!arg('dry'));
   else console.log('사용법은 파일 머리말');
 })().catch(e => { console.error(e.message); process.exit(1); });
