@@ -56,11 +56,13 @@ async function pool(out) {
 async function views(shard, shards, poolFile, out, deadlineMin) {
   const pl = JSON.parse(fs.readFileSync(poolFile || POOL_FILE, 'utf8'));
   const last = lastMonth(), titles = Object.keys(pl).sort().filter((_, i) => i % shards === shard);
+  const lastDay = String(new Date(Date.UTC(+last.slice(0, 4), +last.slice(4), 0)).getUTCDate()).padStart(2, '0');
   const file = path.join(out, `views-${shard}.json`), metaFile = path.join(out, `views-${shard}.month`);
-  const res = fs.existsSync(file) && fs.existsSync(metaFile) && fs.readFileSync(metaFile, 'utf8').trim() === last ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+  // .month 에 '-full' 표시 — 끝 날짜 버그로 받은 캐시(표시 없음)는 이어 받지 않고 버린다
+  const res = fs.existsSync(file) && fs.existsSync(metaFile) && fs.readFileSync(metaFile, 'utf8').trim() === `${last}-full` ?JSON.parse(fs.readFileSync(file, 'utf8')) : {};
   const todo = titles.filter(t => !res[t]), stopAt = deadlineMin ? Date.now() + deadlineMin * 60000 : Infinity;
   console.log(`${last}: 받아 둔 것 ${titles.length - todo.length}, 남은 것 ${todo.length}`);
-  const save = () => { fs.mkdirSync(out, { recursive: true }); fs.writeFileSync(file, JSON.stringify(res)); fs.writeFileSync(metaFile, last); };
+  const save = () => { fs.mkdirSync(out, { recursive: true }); fs.writeFileSync(file, JSON.stringify(res)); fs.writeFileSync(metaFile, `${last}-full`); };
   let next = 0, pace = 1100, fail = 0, n = 0;
   async function get(u) {
     for (let i = 0; i < 8; i++) {
@@ -76,7 +78,8 @@ async function views(shard, shards, poolFile, out, deadlineMin) {
   for (const t of todo) {
     if (Date.now() > stopAt) { console.log('시간 한도 — 여기까지 저장하고 다음 실행에서 이어 받는다'); break; }
     try {
-      const j = await get(`https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article/en.wikipedia/all-access/user/${encodeURIComponent(t.replace(/ /g, '_'))}/monthly/2015070100/${last}0100`);
+      // 끝 날짜는 그 달 마지막 날이어야 한다 — `${last}0100` 이면 마지막 달이 1일 하루치만 온다(2026-12-05 첫 실행에서 11월이 1/30로 들어감)
+      const j = await get(`https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article/en.wikipedia/all-access/user/${encodeURIComponent(t.replace(/ /g, '_'))}/monthly/2015070100/${last}${lastDay}00`);
       const o = {}; for (const it of j?.items || []) o[it.timestamp.slice(0, 6)] = it.views; res[t] = o;
     } catch { fail++; }
     if (++n % 500 === 0) { save(); console.log(`  ${n}/${todo.length} (간격 ${Math.round(pace)}ms, 실패 ${fail})`); }
