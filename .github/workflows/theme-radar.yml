@@ -6,7 +6,7 @@
 #   후보 1.4만 건 ≈ 4.5시간(월 ~270분). 시간 한도 전에 받은 데까지 캐시에 남기고 다음 실행이 이어 받는다.
 #   후보 갱신 : 위키데이터(올해·작년 출시분 + 날짜 없는 분류). 실패한 분류는 저장된 목록(data/theme-radar-pool.json) 유지
 #   정리      : 조회수가 후보의 90% 미만이면 저장하지 않는다 → 신호·국내 검색어(위키데이터)·네이버(~1,700회)·과거 비율 → macro_snapshot 'theme_radar'
-# 시크릿: SUPABASE_URL, SUPABASE_ANON_KEY, NAVER_API_ID, NAVER_API_SECRET, GEMINI_API_KEY(한국어 이름 보충·일반어·불법 사이트 판정, 제목별로 macro_snapshot 'theme_radar_ai' 에 저장해 새 대상만 묻는다)
+# 시크릿: SUPABASE_URL, SUPABASE_ANON_KEY, NAVER_API_ID, NAVER_API_SECRET, GEMINI_API_KEY(한국어 이름 보충·일반어·불법·도박 사이트 판정, 제목별로 macro_snapshot 'theme_radar_ai' 에 저장해 새 대상만 묻는다)
 name: theme-radar
 
 on:

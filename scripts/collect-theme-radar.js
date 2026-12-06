@@ -136,9 +136,9 @@ async function naver(items, last) {
 // ① 한국어 이름이 없는 대상: AI 가 한국에서 실제 쓰는 이름(공식 한국어 제목·흔한 음역)을 내고, 네이버 검색량이 있는 것만 검색어에 넣는다
 // ② 영어 제목이 일반 단어(Replaced, Big Walk, Iron Lung…)면 다른 뜻 검색이 섞인다 → 영어 검색어를 빼고, 남는 게 없으면 '검색어 모호'(비율 계산에서 뺀다)
 // 결과는 macro_snapshot 'theme_radar_ai'(내부, 화면 API 가 내보내지 않음)에 제목별로 저장해 다음 달엔 새 대상만 묻는다
-// ③ 불법 공유·성인 사이트는 대상에서 뺀다(위키데이터 분류 '그림자 도서관' 또는 영어 설명)
+// ③ 불법 공유·성인·도박 사이트는 대상에서 뺀다(위키데이터 분류 '그림자 도서관' 또는 영어 설명)
 const SHADOW_LIB = 'Q21040941';
-const JUNK_DESC = /pira(cy|te)|unauthori[sz]ed|illegal (stream|download|copies)|torrent|warez|shadow library|pornograph|adult (web)?site|sex(ual)? (video|content)/i;
+const JUNK_DESC = /pira(cy|te)|unauthori[sz]ed|illegal (stream|download|copies)|torrent|warez|shadow library|pornograph|adult (web)?site|sex(ual)? (video|content)|gambling|casino|bookmaker|sports ?betting|betting (site|platform|company|exchange)/i;  // 도박: 2026-12-07 1win("Online sports bookmaker and crypto gambling platform")이 기업으로 맨 위에 떴다
 const hasKo = w => /[가-힣]/.test(w);
 const AI_V = 2;   // 질문을 바꾸면 올린다 — 옛 답은 다시 묻는다
 // AI 의 '일반 단어' 판정은 두 단어 이하 제목에만 쓴다(긴 제목까지 일반어로 보는 오판이 있었다: A Plague Tale: Requiem)
@@ -147,7 +147,7 @@ async function aiKorean(list, apiKey, models = ['gemini-2.5-flash', 'gemini-2.5-
   const prompt = `For each English Wikipedia subject below, answer two questions. Do not guess.
 "ko": Korean names that Korean people actually use to search for this exact subject on Naver: the official Korean title or the established Korean transliteration (e.g. "Valheim" -> ["발헤임"], "Qwen" -> ["큐원"]). At most 2. Use [] if there is no established Korean name or you are not sure. Never translate the meaning of words and never output ordinary Korean words.
 "generic": true if the title without the parenthetical is also an ordinary English word or common phrase that people search for other meanings (e.g. "Replaced", "Big Walk", "Iron Lung", "Jawn", "6-7", "Stage Tour"); false for a distinctive name (e.g. "Valheim", "BeReal", "Qwen").
-"junk": true if it is a piracy / unauthorized streaming or download site, or an adult/pornographic site; otherwise false.
+"junk": true if it is a piracy / unauthorized streaming or download site, an adult/pornographic site, or an online gambling / casino / sports-betting site or company; otherwise false.
 Return {"items": [{"i": index, "ko": [...], "generic": true|false, "junk": true|false}]}.
 Subjects:
 ${list.map((x, i) => `${i}. ${x.t} — ${x.desc || ''}`).join('\n')}`;
@@ -200,7 +200,7 @@ async function improveKeywords(items, last, sb) {
       if (kept.length) { if (kept.length < it.kws.length) dropped++; it.kws = kept; } else { it.amb = true; amb++; }
     }
   }
-  console.log('검색어: 한국어 이름 보충', added, '일반어 영어 검색어 뺌', dropped, '검색어 모호', amb, 'AI 판정 불법·성인 사이트 제외', junk);
+  console.log('검색어: 한국어 이름 보충', added, '일반어 영어 검색어 뺌', dropped, '검색어 모호', amb, 'AI 판정 불법·성인·도박 사이트 제외', junk);
   if (sb) { const { error } = await sb.from('macro_snapshot').upsert([{ id: 'theme_radar_ai', data: cache, updated_at: new Date().toISOString() }]); if (error) console.log('AI 캐시 저장 실패', error.message); }
 }
 
@@ -229,7 +229,7 @@ async function build(dir, dry) {
     const kws = R.keywords(c.t, w); if (!kws.length) continue;
     items.push({ ...c, grp: R.groupOf(c.cls), kws, desc: w.desc, ko: w.kowiki ? w.kowiki.replace(/\s*\([^)]*\)\s*/g, ' ').trim() : (w.label || null) });
   }
-  console.log('신호 대상', items.length, '신호', items.reduce((s, x) => s + x.sig.length, 0), '불법 공유·성인 사이트 제외', junk);
+  console.log('신호 대상', items.length, '신호', items.reduce((s, x) => s + x.sig.length, 0), '불법 공유·성인·도박 사이트 제외', junk);
   const sb = process.env.SUPABASE_URL ? require('@supabase/supabase-js').createClient(process.env.SUPABASE_URL, process.env.SUPABASE_ANON_KEY) : null;
   await improveKeywords(items, last, sb);
   const N = await naver(items.filter(it => !it.amb), last);
