@@ -1078,7 +1078,8 @@
 
     // 테마 레이더 — 해외 성장 → 국내 (backend/themeRadar.js, macro_snapshot 'theme_radar', 월 1회)
     //   화면의 비율은 전부 수집기가 과거 신호로 매달 다시 센 값(LAG_VERDICT 와 같은 계산)
-    const RADAR_GRP = { game: '게임', tech: '소프트웨어·AI·웹', company: '기업', culture: '밈·음식·문화', other: '기타' };
+    const RADAR_GRP = { game: '게임', tech: '소프트웨어·AI·웹', product: '제품·기기·의약', crypto: '암호화폐', company: '기업', culture: '밈·음식·문화', other: '기타' };
+    const RADAR_GRPS = ['game', 'tech', 'product', 'crypto', 'company', 'culture'];
     function MiniLine({ values, color, height = 28 }) {
       const n = values.length, max = Math.max(...values, 1e-9);
       const pts = values.map((v, i) => `${(i / Math.max(1, n - 1)) * 100},${height - (v / max) * (height - 2) - 1}`).join(' ');
@@ -1109,12 +1110,14 @@
         none: { label: '국내 검색 거의 없음', test: x => waiting(x) && noKr(x) },
         arrived: { label: '국내 증가', test: x => x.status === 'arrived' },
         kr_first: { label: '국내가 먼저', test: x => x.status === 'kr_first' },
+        amb: { label: '검색어 모호', test: x => x.status === 'ambiguous' },
         all: { label: '전체', test: () => true },
       };
       const size = x => x.L * x.mult;   // 크기순: 월 조회수 × 증가 배수
       const rows = r.items.filter(ST[st].test).filter(x => grp === 'all' || x.grp === grp).sort((a, b) => size(b) - size(a));
       const all = r.rates?.all;
-      const badge = x => waiting(x) && noKr(x) ? <span className="text-gray-500 bg-gray-50 border border-gray-200 rounded px-1">국내 검색 거의 없음{enOnly(x) ? ' · 한국어 이름 없음' : ''}</span>
+      const badge = x => x.status === 'ambiguous' ? <span className="text-gray-500 bg-gray-50 border border-gray-200 rounded px-1">검색어 모호 · 국내 판정 안 함</span>
+        : waiting(x) && noKr(x) ? <span className="text-gray-500 bg-gray-50 border border-gray-200 rounded px-1">국내 검색 거의 없음{enOnly(x) ? ' · 한국어 이름 없음' : ''}</span>
         : x.status === 'pending' ? <span className="text-amber-700 bg-amber-50 border border-amber-200 rounded px-1">국내 아직 · {x.elapsed === 0 ? '신호 첫 달' : `${x.elapsed}개월째`}</span>
         : x.status === 'not_arrived' ? <span className="text-gray-600 bg-gray-50 border border-gray-200 rounded px-1">{r.h}개월 지나도 국내 증가 없음</span>
         : x.status === 'arrived' ? <span className="text-red-700 bg-red-50 border border-red-200 rounded px-1">국내 증가 {x.arrivedAfter}개월 뒤</span>
@@ -1128,7 +1131,7 @@
               <table className="w-full text-xs mt-1 tabular-nums">
                 <thead><tr className="text-gray-500"><th className="text-left font-normal py-0.5">분야</th><th className="text-right font-normal">신호 뒤 {r.h}개월 안 국내 증가</th><th className="text-right font-normal">신호 전 {r.h}개월에 국내 먼저</th><th className="text-right font-normal">평상시 달</th></tr></thead>
                 <tbody>
-                  {['all', 'game', 'tech', 'company', 'culture'].filter(g => r.rates[g]).map(g => (
+                  {['all', ...RADAR_GRPS].filter(g => r.rates[g]).map(g => (
                     <tr key={g} className={`border-t border-gray-50 ${g === 'all' ? 'font-semibold' : ''}`}>
                       <td className="py-0.5">{g === 'all' ? '전체' : RADAR_GRP[g]} <span className="text-gray-400 font-normal">{r.rates[g].targets}</span></td>
                       <td className="text-right text-red-600">{r.rates[g].follow}%</td>
@@ -1141,10 +1144,10 @@
             </div>
           )}
           <div className="flex flex-wrap gap-1 mb-1">
-            {Object.entries(ST).map(([key, s]) => <button key={key} onClick={() => setSt(key)} className={`text-xs px-2 py-0.5 rounded-full border ${st === key ? 'bg-gray-800 text-white border-gray-800' : 'bg-white text-gray-600 border-gray-200'}`}>{s.label} {cnt[key]}</button>)}
+            {Object.entries(ST).filter(([key]) => key !== 'amb' || cnt.amb).map(([key, s]) => <button key={key} onClick={() => setSt(key)} className={`text-xs px-2 py-0.5 rounded-full border ${st === key ? 'bg-gray-800 text-white border-gray-800' : 'bg-white text-gray-600 border-gray-200'}`}>{s.label} {cnt[key]}</button>)}
           </div>
           <div className="flex flex-wrap gap-1 mb-2">
-            {['all', 'game', 'tech', 'company', 'culture'].map(g => <button key={g} onClick={() => setGrp(g)} className={`text-[11px] px-2 py-0.5 rounded-full border ${grp === g ? 'bg-gray-200 text-gray-900 border-gray-300' : 'bg-white text-gray-500 border-gray-200'}`}>{g === 'all' ? '전 분야' : RADAR_GRP[g]}</button>)}
+            {['all', ...RADAR_GRPS].filter(g => g === 'all' || r.items.some(x => x.grp === g)).map(g => <button key={g} onClick={() => setGrp(g)} className={`text-[11px] px-2 py-0.5 rounded-full border ${grp === g ? 'bg-gray-200 text-gray-900 border-gray-300' : 'bg-white text-gray-500 border-gray-200'}`}>{g === 'all' ? '전 분야' : RADAR_GRP[g]}</button>)}
           </div>
           {rows.length === 0 ? <div className="text-xs text-gray-400">최근 12개월 신호 중 해당 없음</div> : (
             <ul className="bg-white rounded-xl border border-gray-200 divide-y divide-gray-50">
@@ -1164,8 +1167,8 @@
                     {open === id && (
                       <div className="pl-5 pr-1 pt-1 grid grid-cols-2 gap-2 text-[11px] text-gray-500">
                         <div>영어 위키 월간 조회수<MiniLine values={x.en} color="#64748b" /></div>
-                        <div>네이버 검색량(유튜브 최고 달 = 100)<MiniLine values={x.kr} color="#dc2626" /></div>
-                        <div className="col-span-2 text-gray-400">{ym(r.months[0])} ~ {ym(r.months[r.months.length - 1])} · 국내 검색어: {x.kws.join(', ')}</div>
+                        <div>네이버 검색량(유튜브 최고 달 = 100){x.kr ? <MiniLine values={x.kr} color="#dc2626" /> : <div className="text-gray-400 py-1">영어 제목이 일반 단어라 재지 않음</div>}</div>
+                        <div className="col-span-2 text-gray-400">{ym(r.months[0])} ~ {ym(r.months[r.months.length - 1])} · 국내 검색어: {x.kws.join(', ')}{x.aiKo?.length ? ` (AI가 낸 이름 중 네이버 검색량이 있는 것: ${x.aiKo.join(', ')})` : ''}</div>
                       </div>
                     )}
                   </li>
@@ -1174,7 +1177,7 @@
             </ul>
           )}
           {rows.length > lim && <button onClick={() => setLim(lim + 30)} className="w-full mt-1 text-xs text-gray-600 bg-white border border-gray-200 rounded-lg py-1">더 보기 ({rows.length - lim}개 남음)</button>}
-          <div className="text-[11px] text-gray-500 mt-1">크기순(월 조회수 × 증가 배수) · 해외 신호 = 영어 위키 월간 조회수 3개월 평균이 월 1.5만회 이상이면서 6개월 전의 3배 또는 1년 전의 2.5배가 된 첫 달 · 국내 증가 = 네이버 검색량이 신호 전 6개월 평균의 3배 이상인 달 · 국내 검색 거의 없음 = 그래프 기간 네이버 검색량이 한 번도 0.01에 못 미침(한국어 이름이 없으면 영어로만 검색) · 신호 시작이 최근 12개월인 것</div>
+          <div className="text-[11px] text-gray-500 mt-1">크기순(월 조회수 × 증가 배수) · 해외 신호 = 영어 위키 월간 조회수 3개월 평균이 월 1.5만회 이상이면서 6개월 전의 3배 또는 1년 전의 2.5배가 된 첫 달 · 국내 증가 = 네이버 검색량이 신호 전 6개월 평균의 3배 이상인 달 · 국내 검색 거의 없음 = 그래프 기간 네이버 검색량이 한 번도 0.01에 못 미침 · 한국어 이름이 없으면 AI가 낸 이름 중 네이버 검색량이 있는 것을 더함 · 검색어 모호 = 영어 제목이 일반 단어인데 한국어 이름이 없어 국내 판정·비율에서 뺌 · 불법 공유·성인 사이트 제외 · 신호 시작이 최근 12개월인 것</div>
         </MacroSection>
       );
     }

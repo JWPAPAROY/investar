@@ -17,12 +17,17 @@ const CLASSES = {
   web_app: 'Q189210', sns: 'Q3220391', video_game: 'Q7889', internet_meme: 'Q2927074', business: 'Q4830453', company: 'Q783794',
   dish: 'Q746549', food: 'Q2095', drink: 'Q40050',
   viral_video: 'Q1030329', internet_phenomenon: 'Q6056014', slang: 'Q8102', neologism: 'Q130989', dessert: 'Q182940', snack: 'Q749316', subculture: 'Q264965',
+  // 2026-12-06 추가 — 국내 테마로 이어지기 쉬운 분야(제품·기기·의약·암호화폐). 스마트폰 모델(1,400개)은 출시마다 뛰는 게 당연해 뺐다
+  product_model: 'Q10929058', vr_headset: 'Q122978453', robot_type: 'Q126414694', trade_name: 'Q1417728', drug: 'Q12140',
+  crypto: 'Q13479982', meme_coin: 'Q109536316', nft: 'Q55648452', t2v_model: 'Q115517227', public_company: 'Q891723',
 };
 const BY_YEAR = ['video_game', 'business', 'company', 'software'];
 const GROUP = {
   game: ['video_game'],
-  tech: ['website', 'mobile_app', 'online_service', 'chatbot', 'llm', 'software', 'web_app', 'sns'],
-  company: ['business', 'company'],
+  tech: ['website', 'mobile_app', 'online_service', 'chatbot', 'llm', 'software', 'web_app', 'sns', 't2v_model'],
+  product: ['product_model', 'vr_headset', 'robot_type', 'trade_name', 'drug'],
+  crypto: ['crypto', 'meme_coin', 'nft'],
+  company: ['business', 'company', 'public_company'],
   culture: ['internet_meme', 'dish', 'food', 'drink', 'viral_video', 'internet_phenomenon', 'slang', 'neologism', 'dessert', 'snack', 'subculture'],
 };
 const groupOf = cls => Object.entries(GROUP).find(([, cl]) => cls.some(x => cl.includes(x)))?.[0] || 'other';

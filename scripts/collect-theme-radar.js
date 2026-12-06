@@ -93,37 +93,112 @@ async function wikidata(qids) {
   for (let i = 0; i < qids.length; i += 50) {
     let j = null;
     for (let t = 0; t < 5 && !j; t++) {
-      const r = await fetch(`https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&ids=${qids.slice(i, i + 50).join('|')}&props=claims|labels|aliases|sitelinks&languages=ko&sitefilter=kowiki`, { headers: UA }).catch(() => null);
+      const r = await fetch(`https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&ids=${qids.slice(i, i + 50).join('|')}&props=claims|labels|aliases|sitelinks|descriptions&languages=ko|en&sitefilter=kowiki`, { headers: UA }).catch(() => null);
       if (r && r.ok) j = await r.json().catch(() => null); else await sleep(10000 * (t + 1));
     }
     if (!j) throw new Error('위키데이터 실패');
     for (const [q, e] of Object.entries(j.entities || {})) {
       const ids = p => (e.claims?.[p] || []).map(c => c.mainsnak?.datavalue?.value?.id).filter(Boolean);
-      W[q] = { kr: ids('P495').includes(R.KR_QID) || ids('P17').includes(R.KR_QID), label: e.labels?.ko?.value || null, aliases: (e.aliases?.ko || []).map(a => a.value).slice(0, 3), kowiki: e.sitelinks?.kowiki?.title || null };
+      W[q] = { kr: ids('P495').includes(R.KR_QID) || ids('P17').includes(R.KR_QID), label: e.labels?.ko?.value || null, aliases: (e.aliases?.ko || []).map(a => a.value).slice(0, 3), kowiki: e.sitelinks?.kowiki?.title || null,
+        desc: e.descriptions?.en?.value || '', p31: ids('P31') };
     }
     await sleep(800);
   }
   return W;
 }
 
-async function naver(items, last) {
+const monthEnd = last => `${last.slice(0, 4)}-${last.slice(4)}-${String(new Date(Date.UTC(+last.slice(0, 4), +last.slice(4), 0)).getUTCDate()).padStart(2, '0')}`;
+// 네이버 한 요청: groups = { 이름: [검색어…] } (최대 4개) + 기준 그룹(유튜브) → { 이름: { YYYYMM: 값 } }
+async function naverReq(groups, last) {
   const id = process.env.NAVER_API_ID, secret = process.env.NAVER_API_SECRET;
   if (!id || !secret) throw new Error('NAVER_API_ID / NAVER_API_SECRET 없음');
-  const end = `${last.slice(0, 4)}-${last.slice(4)}-${String(new Date(Date.UTC(+last.slice(0, 4), +last.slice(4), 0)).getUTCDate()).padStart(2, '0')}`;
-  const N = {}; let n = 0;
-  for (const it of items) {
-    const body = { startDate: '2016-01-01', endDate: end, timeUnit: 'month', keywordGroups: [{ groupName: 't', keywords: it.kws }, { groupName: 'ref', keywords: [R.KR_RULE.REF] }] };
-    let j = null;
-    for (let t = 0; t < 5 && !j; t++) {
-      const r = await fetch('https://naverapihub.apigw.ntruss.com/search-trend/v1/search', { method: 'POST', headers: { 'X-NCP-APIGW-API-KEY-ID': id, 'X-NCP-APIGW-API-KEY': secret, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
-      if (r && r.ok) j = await r.json(); else { if (r && (r.status === 401 || r.status === 403)) throw new Error(`네이버 인증 실패 ${r.status}`); await sleep(5000 * (t + 1)); }
-    }
-    if (!j) throw new Error(`네이버 실패: ${it.t}`);
-    const k = {}; for (const p of j.results.find(g => g.title === 't').data) k[p.period.slice(0, 7).replace('-', '')] = p.ratio;
-    N[it.t] = k; if (++n % 200 === 0) console.log('네이버', n, '/', items.length);
-    await sleep(100);
+  const body = { startDate: '2016-01-01', endDate: monthEnd(last), timeUnit: 'month', keywordGroups: [...Object.entries(groups).map(([g, kws]) => ({ groupName: g, keywords: kws })), { groupName: 'ref', keywords: [R.KR_RULE.REF] }] };
+  let j = null;
+  for (let t = 0; t < 5 && !j; t++) {
+    const r = await fetch('https://naverapihub.apigw.ntruss.com/search-trend/v1/search', { method: 'POST', headers: { 'X-NCP-APIGW-API-KEY-ID': id, 'X-NCP-APIGW-API-KEY': secret, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
+    if (r && r.ok) j = await r.json(); else { if (r && (r.status === 401 || r.status === 403)) throw new Error(`네이버 인증 실패 ${r.status}`); await sleep(5000 * (t + 1)); }
   }
+  if (!j) throw new Error('네이버 실패: ' + Object.values(groups).flat().join(','));
+  const out = {}; for (const g of Object.keys(groups)) { const k = {}; for (const p of j.results.find(x => x.title === g)?.data || []) k[p.period.slice(0, 7).replace('-', '')] = p.ratio; out[g] = k; }
+  await sleep(100);
+  return out;
+}
+async function naver(items, last) {
+  const N = {}; let n = 0;
+  for (const it of items) { N[it.t] = (await naverReq({ t: it.kws }, last)).t; if (++n % 200 === 0) console.log('네이버', n, '/', items.length); }
   return N;
+}
+
+// ── 검색어 보완 (2026-12-06) ─────────────────────────────────────────────────
+// ① 한국어 이름이 없는 대상: AI 가 한국에서 실제 쓰는 이름(공식 한국어 제목·흔한 음역)을 내고, 네이버 검색량이 있는 것만 검색어에 넣는다
+// ② 영어 제목이 일반 단어(Replaced, Big Walk, Iron Lung…)면 다른 뜻 검색이 섞인다 → 영어 검색어를 빼고, 남는 게 없으면 '검색어 모호'(비율 계산에서 뺀다)
+// 결과는 macro_snapshot 'theme_radar_ai'(내부, 화면 API 가 내보내지 않음)에 제목별로 저장해 다음 달엔 새 대상만 묻는다
+// ③ 불법 공유·성인 사이트는 대상에서 뺀다(위키데이터 분류 '그림자 도서관' 또는 영어 설명)
+const SHADOW_LIB = 'Q21040941';
+const JUNK_DESC = /pira(cy|te)|unauthori[sz]ed|illegal (stream|download|copies)|torrent|warez|shadow library|pornograph|adult (web)?site|sex(ual)? (video|content)/i;
+const hasKo = w => /[가-힣]/.test(w);
+const AI_V = 2;   // 질문을 바꾸면 올린다 — 옛 답은 다시 묻는다
+// AI 의 '일반 단어' 판정은 두 단어 이하 제목에만 쓴다(긴 제목까지 일반어로 보는 오판이 있었다: A Plague Tale: Requiem)
+const shortTitle = t => t.replace(/\s*\([^)]*\)\s*/g, ' ').trim().split(/\s+/).length <= 2;
+async function aiKorean(list, apiKey, models = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']) {
+  const prompt = `For each English Wikipedia subject below, answer two questions. Do not guess.
+"ko": Korean names that Korean people actually use to search for this exact subject on Naver: the official Korean title or the established Korean transliteration (e.g. "Valheim" -> ["발헤임"], "Qwen" -> ["큐원"]). At most 2. Use [] if there is no established Korean name or you are not sure. Never translate the meaning of words and never output ordinary Korean words.
+"generic": true if the title without the parenthetical is also an ordinary English word or common phrase that people search for other meanings (e.g. "Replaced", "Big Walk", "Iron Lung", "Jawn", "6-7", "Stage Tour"); false for a distinctive name (e.g. "Valheim", "BeReal", "Qwen").
+"junk": true if it is a piracy / unauthorized streaming or download site, or an adult/pornographic site; otherwise false.
+Return {"items": [{"i": index, "ko": [...], "generic": true|false, "junk": true|false}]}.
+Subjects:
+${list.map((x, i) => `${i}. ${x.t} — ${x.desc || ''}`).join('\n')}`;
+  const errs = [];
+  for (const model of models) {
+    if (errs.length) await sleep(8000);
+    try {
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0 } }), signal: AbortSignal.timeout(90000),
+      });
+      if (!r.ok) { errs.push(`${model} ${r.status}`); continue; }
+      const j = await r.json();
+      const out = {};
+      for (const o of JSON.parse(j?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '{}').items || []) {
+        const x = list[o.i]; if (!x) continue;
+        out[x.t] = { v: AI_V, ko: [...new Set((o.ko || []).filter(w => typeof w === 'string' && hasKo(w) && w.trim().length >= 2).map(w => w.trim()))].slice(0, 2), generic: !!o.generic, junk: !!o.junk, model };
+      }
+      return out;
+    } catch (e) { errs.push(`${model} ${String(e.message).slice(0, 50)}`); }
+  }
+  console.log('AI 실패:', errs.join(' / '));
+  return null;
+}
+async function improveKeywords(items, last, sb) {
+  const KEY = process.env.GEMINI_API_KEY;
+  let cache = {};
+  if (sb) { const { data } = await sb.from('macro_snapshot').select('data').eq('id', 'theme_radar_ai').maybeSingle(); cache = data?.data || {}; }
+  const need = items.filter(it => cache[it.t]?.v !== AI_V && it.kws.some(w => !hasKo(w)));
+  console.log('AI 검색어: 저장된 것', Object.keys(cache).length, '새로 물을 것', need.length);
+  if (KEY) for (let i = 0; i < need.length; i += 40) {
+    const r = await aiKorean(need.slice(i, i + 40), KEY); if (!r) break;
+    Object.assign(cache, r); await sleep(4000);
+  }
+  // 네이버로 확인: 아직 확인 안 한 AI 한국어 이름을 4개씩. 검색량이 한 달이라도 있으면 채택
+  const toCheck = []; for (const it of items) for (const w of cache[it.t]?.ko || []) if (!(cache[it.t].ok || {})[w] && (cache[it.t].ok || {})[w] !== false) toCheck.push([it.t, w]);
+  for (let i = 0; i < toCheck.length; i += 4) {
+    const part = toCheck.slice(i, i + 4); const res = await naverReq(Object.fromEntries(part.map(([, w], j) => [`c${j}`, [w]])), last);
+    part.forEach(([t, w], j) => { (cache[t].ok ||= {})[w] = Object.values(res[`c${j}`]).some(v => v > 0); });
+  }
+  console.log('AI 한국어 이름 확인', toCheck.length, '채택', toCheck.filter(([t, w]) => cache[t].ok[w]).length);
+  let added = 0, dropped = 0, amb = 0, junk = 0;
+  for (let i = items.length - 1; i >= 0; i--) if (cache[items[i].t]?.junk) { items.splice(i, 1); junk++; }
+  for (const it of items) {
+    const c = cache[it.t]; if (!c) continue;
+    const ko = (c.ko || []).filter(w => c.ok?.[w] && !it.kws.includes(w));
+    if (ko.length) { it.kws = [...ko, ...it.kws].slice(0, R.KR_RULE.MAX_KW || 8); it.aiKo = ko; if (!it.ko) it.ko = ko[0]; added++; }
+    if (c.generic && shortTitle(it.t)) {
+      const kept = it.kws.filter(hasKo);
+      if (kept.length) { if (kept.length < it.kws.length) dropped++; it.kws = kept; } else { it.amb = true; amb++; }
+    }
+  }
+  console.log('검색어: 한국어 이름 보충', added, '일반어 영어 검색어 뺌', dropped, '검색어 모호', amb, 'AI 판정 불법·성인 사이트 제외', junk);
+  if (sb) { const { error } = await sb.from('macro_snapshot').upsert([{ id: 'theme_radar_ai', data: cache, updated_at: new Date().toISOString() }]); if (error) console.log('AI 캐시 저장 실패', error.message); }
 }
 
 async function build(dir, dry) {
@@ -143,20 +218,24 @@ async function build(dir, dry) {
     if (sig.length) cand.push({ t, qid: p.qid, cls: p.cls, sig, on: e.on, info: e.info });
   }
   const W = await wikidata([...new Set(cand.map(c => c.qid))]);
-  const items = [];
+  const items = []; let junk = 0;
   for (const c of cand) {
     const w = W[c.qid] || {};
     if (w.kr || /korea/i.test(c.t)) continue;
+    if ((w.p31 || []).includes(SHADOW_LIB) || JUNK_DESC.test(w.desc || '')) { junk++; continue; }
     const kws = R.keywords(c.t, w); if (!kws.length) continue;
-    items.push({ ...c, grp: R.groupOf(c.cls), kws, ko: w.kowiki ? w.kowiki.replace(/\s*\([^)]*\)\s*/g, ' ').trim() : (w.label || null) });
+    items.push({ ...c, grp: R.groupOf(c.cls), kws, desc: w.desc, ko: w.kowiki ? w.kowiki.replace(/\s*\([^)]*\)\s*/g, ' ').trim() : (w.label || null) });
   }
-  console.log('신호 대상', items.length, '신호', items.reduce((s, x) => s + x.sig.length, 0));
-  const N = await naver(items, last);
+  console.log('신호 대상', items.length, '신호', items.reduce((s, x) => s + x.sig.length, 0), '불법 공유·성인 사이트 제외', junk);
+  const sb = process.env.SUPABASE_URL ? require('@supabase/supabase-js').createClient(process.env.SUPABASE_URL, process.env.SUPABASE_ANON_KEY) : null;
+  await improveKeywords(items, last, sb);
+  const N = await naver(items.filter(it => !it.amb), last);
 
   // 과거 비율 — 6개월이 지난 신호만. 대상별 평균의 평균(LAG_VERDICT 와 같은 가중)
   const H = R.KR_RULE.H, matured = addM => addM <= last;
   const acc = {}; const add = (g, key, v) => { ((acc[g] ||= {})[key] ||= []).push(v); };
   for (const it of items) {
+    if (it.amb) continue;   // 검색어 모호 — 국내 검색량을 믿을 수 없다
     const k = N[it.t]; const onIdx = new Set(it.on.map(m => MONTHS.indexOf(m)));
     const sv = it.sig.filter(m => matured(R.addMonths(m, H))).map(m => ({ f: R.rise(k, NM, m, H), b: R.rise(k, NM, m, H, true) })).filter(x => x.f != null && x.b != null);
     const quiet = MONTHS.filter(m => m >= R.SIG_FROM && matured(R.addMonths(m, H)) && ![...Array(2 * R.KR_RULE.QUIET + 1)].some((_, d) => onIdx.has(MONTHS.indexOf(m) + d - R.KR_RULE.QUIET)));
@@ -172,20 +251,19 @@ async function build(dir, dry) {
   const from = R.addMonths(last, -(KEEP_MONTHS - 1)), sMonths = MONTHS.slice(-SERIES_MONTHS);
   const list = [];
   for (const it of items) for (const s of it.sig.filter(m => m >= from)) {
+    const elapsed = R.monthDiff(s, last), en = sMonths.map(m => V[it.t][m] || 0);
+    if (it.amb) { list.push({ t: it.t, ko: it.ko, grp: it.grp, sig: s, elapsed, ...it.info[s], status: 'ambiguous', kws: it.kws, en, kr: null }); continue; }
     const k = N[it.t]; const so = R.riseSoFar(k, NM, s); const pre = R.rise(k, NM, s, H, true);
-    const elapsed = R.monthDiff(s, last);
     const status = pre ? 'kr_first' : so ? 'arrived' : elapsed >= H ? 'not_arrived' : 'pending';
     list.push({ t: it.t, ko: it.ko, grp: it.grp, sig: s, elapsed, ...it.info[s], status, arrivedAfter: so || null, krBefore: pre ? -pre : null,
-      kws: it.kws, en: sMonths.map(m => V[it.t][m] || 0), kr: sMonths.map(m => Math.round((k[m] || 0) * 1000) / 1000) });
+      kws: it.kws, aiKo: it.aiKo || undefined, en, kr: sMonths.map(m => Math.round((k[m] || 0) * 1000) / 1000) });
   }
-  const order = { pending: 0, not_arrived: 1, arrived: 2, kr_first: 3 };
+  const order = { pending: 0, not_arrived: 1, arrived: 2, kr_first: 3, ambiguous: 4 };
   list.sort((a, b) => order[a.status] - order[b.status] || b.sig.localeCompare(a.sig) || b.L - a.L);
   const snap = { asOf: last, months: sMonths, rates, items: list, pool: nPool, h: H };
   console.log('과거 비율', JSON.stringify(rates));
   console.log('목록', list.length, JSON.stringify(list.reduce((o, x) => (o[x.status] = (o[x.status] || 0) + 1, o), {})));
   if (dry) { fs.writeFileSync(path.join(dir, 'theme_radar.json'), JSON.stringify(snap)); return; }
-  const { createClient } = require('@supabase/supabase-js');
-  const sb = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_ANON_KEY);
   const { error } = await sb.from('macro_snapshot').upsert([{ id: 'theme_radar', data: snap, updated_at: new Date().toISOString() }]);
   if (error) throw new Error('저장 실패: ' + error.message);
   console.log('저장 theme_radar');
