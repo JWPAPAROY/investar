@@ -596,7 +596,7 @@
     const kstTodayStr = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
 
     // 숫자가 보이는 꺾은선: 시작·최근·최고·최저 라벨 + 마우스/터치 위치의 날짜·값
-    function MacroLine({ points, unit = '%', digits = 2, height = 64, zero = false, color = '#2563eb', bands = [], signed = false, label }) {
+    function MacroLine({ points, unit = '%', digits = 2, height = 64, zero = false, color = '#2563eb', bands = [], signed = false, label, format }) {
       const pts = (points || []).filter(p => p && p[1] != null && isFinite(p[1]));
       const [hover, setHover] = useState(null);
       if (pts.length < 2) return null;
@@ -608,7 +608,7 @@
       const N = pts.length, X = i => (i / (N - 1)) * 100, Y = v => 100 - ((v - lo) / (hi - lo)) * 100;
       const d = pts.map((p, i) => `${i ? 'L' : 'M'}${X(i)},${Y(p[1])}`).join(' ');
       const iMax = vs.indexOf(Math.max(...vs)), iMin = vs.indexOf(Math.min(...vs));
-      const fmt = v => (signed ? fmtSigned(v, digits, unit) : fmtNum(v, digits, unit));
+      const fmt = v => (format ? format(v) : signed ? fmtSigned(v, digits, unit) : fmtNum(v, digits, unit));
       const onMove = e => { const r = e.currentTarget.getBoundingClientRect(); const i = Math.round(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * (N - 1)); setHover(i); };
       const h = hover != null ? pts[hover] : null;
       const tag = (i, txt, cls) => (
@@ -1080,11 +1080,6 @@
     //   화면의 비율은 전부 수집기가 과거 신호로 매달 다시 센 값(LAG_VERDICT 와 같은 계산)
     const RADAR_GRP = { game: '게임', tech: '소프트웨어·AI·웹', product: '제품·기기·의약', crypto: '암호화폐', company: '기업', culture: '밈·음식·문화', other: '기타' };
     const RADAR_GRPS = ['game', 'tech', 'product', 'crypto', 'company', 'culture'];
-    function MiniLine({ values, color, height = 28 }) {
-      const n = values.length, max = Math.max(...values, 1e-9);
-      const pts = values.map((v, i) => `${(i / Math.max(1, n - 1)) * 100},${height - (v / max) * (height - 2) - 1}`).join(' ');
-      return <svg viewBox={`0 0 100 ${height}`} preserveAspectRatio="none" className="w-full" style={{ height }}><polyline points={pts} fill="none" stroke={color} strokeWidth="1.5" vectorEffect="non-scaling-stroke" /></svg>;
-    }
     function ThemeRadar({ apiBaseUrl }) {
       const [r, setR] = useState(null);
       const [st, setSt] = useState('wait');
@@ -1124,7 +1119,7 @@
         : <span className="text-blue-700 bg-blue-50 border border-blue-200 rounded px-1">국내가 {x.krBefore}개월 먼저</span>;
       const cnt = Object.fromEntries(Object.entries(ST).map(([key, s]) => [key, r.items.filter(s.test).filter(x => grp === 'all' || x.grp === grp).length]));
       return (
-        <MacroSection title="🛰️ 해외 성장 → 국내" asOf={`${ym(r.asOf)}까지 월간 · 후보 ${r.pool.toLocaleString()}개 · ${String(r.updatedAt || '').slice(0, 10)} 갱신`}>
+        <MacroSection title="🛰️ 영어 위키 급증 → 네이버 검색" asOf={`${ym(r.asOf)}까지 월간 · 후보 ${r.pool.toLocaleString()}개 · ${String(r.updatedAt || '').slice(0, 10)} 갱신`}>
           {all && (
             <div className="bg-white rounded-xl border border-gray-200 p-3 mb-2">
               <div className="text-xs font-semibold text-gray-700">지난 신호의 국내 결과 <span className="font-normal text-gray-500">(2017-01 ~ {r.h}개월 지난 신호 {all.signals.toLocaleString()}건, 대상 {all.targets.toLocaleString()}개)</span></div>
@@ -1165,10 +1160,10 @@
                       <div className="pl-5 text-[11px] text-gray-500 tabular-nums">{RADAR_GRP[x.grp]} · 해외 신호 {ym(x.sig)} ({x.arm === 'fast' ? '6개월 전 대비' : '1년 전 대비'} {x.mult}배, 월 {k(x.L)}회)</div>
                     </button>
                     {open === id && (
-                      <div className="pl-5 pr-1 pt-1 grid grid-cols-2 gap-2 text-[11px] text-gray-500">
-                        <div>영어 위키 월간 조회수<MiniLine values={x.en} color="#64748b" /></div>
-                        <div>네이버 검색량(유튜브 최고 달 = 100){x.kr ? <MiniLine values={x.kr} color="#dc2626" /> : <div className="text-gray-400 py-1">영어 제목이 일반 단어라 재지 않음</div>}</div>
-                        <div className="col-span-2 text-gray-400">{ym(r.months[0])} ~ {ym(r.months[r.months.length - 1])} · 국내 검색어: {x.kws.join(', ')}{x.aiKo?.length ? ` (AI가 낸 이름 중 네이버 검색량이 있는 것: ${x.aiKo.join(', ')})` : ''}</div>
+                      <div className="pl-5 pr-1 pt-1 grid grid-cols-1 md:grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-gray-500">
+                        <div className="min-w-0">영어 위키 월간 조회수<MacroLine points={r.months.map((m, i) => [ym(m), x.en[i]])} height={44} color="#64748b" format={v => `${Math.round(v).toLocaleString()}회`} /></div>
+                        <div className="min-w-0">네이버 검색량(유튜브 최고 달 = 100){x.kr ? <MacroLine points={r.months.map((m, i) => [ym(m), x.kr[i]])} height={44} color="#dc2626" format={v => fmtNum(v, 3)} /> : <div className="text-gray-400 py-1">영어 제목이 일반 단어라 재지 않음</div>}</div>
+                        <div className="md:col-span-2 text-gray-400">{ym(r.months[0])} ~ {ym(r.months[r.months.length - 1])} · 국내 검색어: {x.kws.join(', ')}{x.aiKo?.length ? ` (AI가 낸 이름 중 네이버 검색량이 있는 것: ${x.aiKo.join(', ')})` : ''}</div>
                       </div>
                     )}
                   </li>
@@ -1255,7 +1250,7 @@
         <div className="mt-6 space-y-4">
           <div className="bg-gradient-to-r from-slate-700 to-slate-900 rounded-xl p-4 md:p-5 text-white">
             <h2 className="text-xl md:text-2xl font-bold">🧭 큰 흐름</h2>
-            <p className="text-slate-300 text-xs md:text-sm mt-1">연준 · 월가 흐름 · 해외 성장 → 국내 · 월가 시각 · 금리와 주가 · 업종 · 민감도 · 일정 · 정책. 매일 1회(해외 성장은 매달) 갱신되는 실측치이며 매매 신호가 아닙니다.</p>
+            <p className="text-slate-300 text-xs md:text-sm mt-1">연준 · 월가 흐름 · 영어 위키 급증 → 네이버 검색 · 월가 시각 · 금리와 주가 · 업종 · 민감도 · 일정 · 정책. 매일 1회(해외 성장은 매달) 갱신되는 실측치이며 매매 신호가 아닙니다.</p>
             {chips.length > 0 && (
               <div className="flex flex-wrap gap-1.5 mt-3">
                 {chips.map(c => <span key={c} className="text-[11px] md:text-xs bg-white/10 border border-white/20 rounded-full px-2 py-0.5">{c}</span>)}
