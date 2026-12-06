@@ -13,6 +13,11 @@ on:
   schedule:
     - cron: '30 0 5,6 * *'   # 매달 5·6일 09:30 KST
   workflow_dispatch:
+    inputs:
+      last:
+        description: '정리만 다시: 이 달(YYYYMM)까지로. 비우면 평소대로 수집. 조회수는 이번 달 캐시를 쓴다'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -44,17 +49,18 @@ jobs:
         continue-on-error: true
         run: node scripts/collect-theme-radar.js --pool --out=radar/radar-pool
       - name: Collect monthly pageviews (one runner, within rate limit)
+        if: inputs.last == ''
         run: |
           POOL=data/theme-radar-pool.json
           [ -f radar/radar-pool/pool.json ] && POOL=radar/radar-pool/pool.json
           node scripts/collect-theme-radar.js --views --poolfile=$POOL --out=radar/views --deadline=280
       - uses: actions/cache/save@v4
-        if: always()
+        if: always() && inputs.last == ''
         with:
           path: radar/views
           key: radar-views-${{ steps.m.outputs.month }}-${{ github.run_id }}
       - name: Build theme radar
-        run: node scripts/collect-theme-radar.js --build --dir=radar
+        run: node scripts/collect-theme-radar.js --build --dir=radar ${{ inputs.last && format('--last={0}', inputs.last) || '' }}
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}

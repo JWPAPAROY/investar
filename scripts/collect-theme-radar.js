@@ -4,7 +4,7 @@
  *   node scripts/collect-theme-radar.js --pool --out=DIR                     후보 목록 갱신(위키데이터, 실패한 분류는 저장된 목록 유지)
  *   node scripts/collect-theme-radar.js --views --poolfile=FILE --out=DIR [--deadline=분]
  *                                                                            영어 위키 월간 조회수(위키미디어 API 한도 안, 러너 1개, 이어 받기)
- *   node scripts/collect-theme-radar.js --build --dir=DIR [--dry]            신호·국내 검색어·네이버·과거 비율 → macro_snapshot 'theme_radar'
+ *   node scripts/collect-theme-radar.js --build --dir=DIR [--dry] [--last=YYYYMM]            신호·국내 검색어·네이버·과거 비율 → macro_snapshot 'theme_radar'
  *
  * 워크플로: .github/workflows/theme-radar.yml (매달 5일 — 지난달 조회수가 확정된 뒤)
  * 필요한 시크릿: SUPABASE_URL, SUPABASE_ANON_KEY, NAVER_API_ID, NAVER_API_SECRET (네이버 데이터랩 = ncloud NAVER API HUB 키)
@@ -134,7 +134,8 @@ async function build(dir, dry) {
   console.log('후보', nPool, '조회수 받음', nViews);
   if (nViews < nPool * 0.9) throw new Error('조회수가 후보의 90% 미만 — 저장하지 않는다');
 
-  const last = lastMonth(), MONTHS = R.monthsTo(last), NM = MONTHS.filter(m => m >= '201601');
+  // --last=YYYYMM: 그 달까지만 쓴다(그 뒤 달은 무시). 2026-12-05 첫 실행은 11월이 1일치만 와서 10월까지로 만들었다
+  const last = arg('last') || lastMonth(), MONTHS = R.monthsTo(last), NM = MONTHS.filter(m => m >= '201601');
   const cand = [];
   for (const [t, p] of Object.entries(pl)) {
     if (!V[t]) continue;
