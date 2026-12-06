@@ -624,6 +624,13 @@ estimatedKospi = previousKospi × (1 + expectedChange / 100)
 - 프론트엔드: 100% 미만 시 경고 표시 (70% 미만 빨간, 이상 노란)
 - 스크리닝 탭: 하락/강한하락 예측 시 상단에 경고 배너 표시
 
+### AI 해석 (브리핑) 모델과 실패 기록 (2026-12-06)
+
+- `generateAiInterpretation()` 모델 순서: `gemini-2.5-flash` → `2.5-flash-lite` → `3.5-flash-lite` → `3.1-flash-lite` (무료 한도는 모델별). 모두 실패하면 규칙 문구(`generateRuleBriefing`).
+- **2026-12-06 이전엔 `2.5-pro`·`2.0-flash` 가 404(퇴역)** 라 첫 모델이 한 번만 실패해도 규칙 문구로 떨어졌다 — 규칙 문구 비율 6월 38%·9월 47%·**10월 80%**·11월 43%.
+- 시도 기록은 `overnight_predictions.ai_meta` = `{ at, model(성공 모델|null), errors:[{model,status,msg}] }` (`supabase-ai-meta.sql`). 한도 초과 빈도 = `errors[].status == 429` 를 세면 된다. 그 전 행은 저장된 문장으로만 구분 가능(규칙 문구는 "주요 영향 요인은 …입니다." 포함).
+- 같은 `GEMINI_API_KEY` 를 월가 시각(`streetViews`, 매크로 09:07)·테마 레이더(월 1회)도 쓴다. 둘 다 08:00 브리핑보다 뒤라 브리핑 한도를 먼저 쓰지 않는다.
+
 ### 적중률 추적
 
 - **save 모드 (16:10 KST)**: `updateActualResult()` 호출 → KOSPI/KOSDAQ 실제 변동률 + hit 판정

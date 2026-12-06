@@ -643,9 +643,7 @@ async function savePrediction(prediction, weights, weightsSource, previousKospi,
   }
 
   try {
-    const { error } = await supabase
-      .from('overnight_predictions')
-      .upsert({
+    const { error } = await writeWithAiMeta(row => supabase.from('overnight_predictions').upsert(row, { onConflict: 'prediction_date' }), {
         prediction_date: today,
         score: prediction.score,
         signal: prediction.signal,
@@ -658,8 +656,6 @@ async function savePrediction(prediction, weights, weightsSource, previousKospi,
         expected_change: expChg,
         previous_kospi_date: previousKospiDate,
         us_market_date: usMarketDate,
-      }, {
-        onConflict: 'prediction_date',
       });
 
     if (error) {
@@ -1159,10 +1155,7 @@ async function fetchAndPredict(bypassCache = false) {
             }
             // 성공한 해석만 DB에 저장
             if (!isAiFailure(aiInterpretation)) {
-              await supabase
-                .from('overnight_predictions')
-                .update({ ai_interpretation: aiInterpretation })
-                .eq('prediction_date', today);
+              await writeWithAiMeta(row => supabase.from('overnight_predictions').update(row).eq('prediction_date', today), { ai_interpretation: aiInterpretation });
               console.log('💾 캐시된 행에 AI 해석 업데이트 완료');
             }
           } else if (!existing.factors) {
@@ -1334,6 +1327,16 @@ function detectVixAlertFromFactors(factors) {
   return null;
 }
 
+// 마지막 AI 해석 시도의 기록 { at, model(성공 모델|null), errors[{model,status,msg}] } → overnight_predictions.ai_meta
+//   한도 초과(429)가 얼마나 자주 나는지 DB 로 셀 수 있게 남긴다(2026-12-06~, supabase-ai-meta.sql)
+let lastAiMeta = null;
+// ai_meta 컬럼이 아직 없으면(SQL 미적용) 그 필드만 빼고 다시 쓴다 — 예측 저장이 실패하면 안 된다
+async function writeWithAiMeta(run, row) {
+  let { error } = await run({ ...row, ai_meta: lastAiMeta });
+  if (error && /ai_meta/.test(error.message || '')) ({ error } = await run(row));
+  return { error };
+}
+
 /**
  * Gemini AI 기반 시장 종합 해석 생성
  * 원인 파악, 노이즈 필터링, 장중 지속력 3가지 관점 기준
@@ -1344,8 +1347,12 @@ async function generateAiInterpretation(factors, sig, score) {
 
   // v1.5: 인스턴스를 루프 밖에서 1회만 생성 (성능 최적화)
   const genAI = new GoogleGenerativeAI(apiKey);
-  const models = ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"];
+  // 2026-12-06: 2.5-pro·2.0-flash 가 404(퇴역)라 첫 모델이 한 번 실패하면 바로 규칙 문구로 떨어졌다(10월 80%).
+  // 무료 한도는 모델별이므로 살아 있는 모델을 여러 개 둔다(streetViews.aiExtract 와 같은 목록).
+  const models = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
   let accumulatedErrors = [];
+  const meta = { at: new Date().toISOString(), model: null, errors: [] };
+  lastAiMeta = meta;
 
   // 프롬프트는 모든 모델에서 동일하므로 루프 밖에서 1회만 생성
   const factorsStr = factors.map(f => `${f.name}: ${f.change > 0 ? '+' : ''}${f.change}%`).join(', ');
@@ -1378,10 +1385,12 @@ async function generateAiInterpretation(factors, sig, score) {
       if (!text) throw new Error('Empty AI response');
 
       console.log(`✅ AI 해석 생성 성공 (모델: ${modelName})`);
+      meta.model = modelName;
       return text.trim();
     } catch (error) {
       console.warn(`⚠️ AI 생성 실패 (${modelName}):`, error.message);
       accumulatedErrors.push(`${modelName}: ${error.status || ''} ${error.message.substring(0, 80)}`);
+      meta.errors.push({ model: modelName, status: error.status || null, msg: String(error.message || '').slice(0, 120) });
 
       // 429 (Too Many Requests) → 12초 대기 후 다음 모델 시도
       if (error.status === 429) {
