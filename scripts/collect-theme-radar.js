@@ -36,7 +36,10 @@ async function pool(out) {
       for (let t = 0; t < 3 && !ok; t++) {
         const r = await fetch('https://query.wikidata.org/sparql?query=' + encodeURIComponent(sparql), { headers: { ...UA, Accept: 'application/sparql-results+json' }, signal: AbortSignal.timeout(80000) }).catch(() => null);
         if (!r || !r.ok) { await sleep(15000 * (t + 1)); continue; }
-        for (const b of (await r.json()).results.bindings) {
+        // 본문을 받다 끊기면(undici 'terminated') r.json() 이 던진다 — 2026-12-06 후보 갱신 단계 전체가 이걸로 죽었다
+        const body = await r.json().catch(e => { console.log(`  ${k} ${y || ''} 응답 끊김(${e.message}) — 다시 시도`); return null; });
+        if (!body) { await sleep(15000 * (t + 1)); continue; }
+        for (const b of body.results.bindings) {
           const ti = decodeURIComponent(b.a.value.split('/wiki/')[1]).replace(/_/g, ' ');
           (pl[ti] ||= { qid: b.item.value.split('/').pop(), cls: [] }); if (!pl[ti].cls.includes(k)) pl[ti].cls.push(k);
         }
