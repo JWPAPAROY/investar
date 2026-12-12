@@ -15,8 +15,7 @@
 name: render-operating-state
 
 on:
-  schedule:
-    - cron: '0 13 * * 0'
+  # 예약은 Cloudflare 워커 investar-cron(knowwhere86)이 workflow_dispatch로 정시 실행 (2026-12-12, GitHub 예약이 5~17시간 지연돼 옮김). UTC 0 13 * * 0
   workflow_dispatch:
 
 permissions:

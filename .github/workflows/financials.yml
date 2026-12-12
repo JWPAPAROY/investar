@@ -11,8 +11,7 @@
 name: financials
 
 on:
-  schedule:
-    - cron: '0 1 * * 6'   # 토 10:00 KST
+  # 예약은 Cloudflare 워커 investar-cron(knowwhere86)이 workflow_dispatch로 정시 실행 (2026-12-12, GitHub 예약이 5~17시간 지연돼 옮김). UTC 0 1 * * 6
   workflow_dispatch:
 
 permissions:

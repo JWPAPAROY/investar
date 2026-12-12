@@ -6,8 +6,7 @@
 name: macro
 
 on:
-  schedule:
-    - cron: '7 0 * * *'    # 09:07 KST — FRED(전일 미국 금리)·KRX(전일 지수·종목, 08시 무렵 공표) 둘 다 올라온 뒤
+  # 예약은 Cloudflare 워커 investar-cron(knowwhere86)이 workflow_dispatch로 정시 실행 (2026-12-12, GitHub 예약이 5~17시간 지연돼 옮김). UTC 7 0 * * *
   workflow_dispatch:
 
 permissions:
