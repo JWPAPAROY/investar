@@ -197,10 +197,20 @@ async function collectStock(s) {
       const WINDOW = BACKFILL ? 60 : 20;
       const cutoff = new Date(Date.now() + 9 * 3600e3 - WINDOW * 86400e3).toISOString().slice(0, 10);
       const dates = [...new Set([...writtenPairs].map(k => k.split('|')[1]))].sort().filter(d => d >= cutoff);
-      let capRows = 0, capDays = 0;
-      for (const date of dates) {
+      let capRows = 0, capDays = 0, nullStreak = 0, stopped = '';
+      // 2026-12-12: KRX가 응답하지 않으면 날짜당 ~3분(2경로×3회×30초)씩 잡아먹어 잡 45분 제한에 걸려
+      //   '취소'로 끝났고(12-10·12-12), 그 바람에 workflow_run으로 이어지는 portfolio·disclosures·bonus-signals가
+      //   건너뛰어졌다. KIS 수급은 이미 저장된 뒤라, KRX 보충은 시간 예산 안에서만 하고 안 되면 다음 실행에 맡긴다.
+      //   최근 날짜부터 채운다(예산에 걸려도 최신이 먼저 들어가게). 맨 앞 1~2일은 KRX 미공표(다음 날 공표)라
+      //   비어 있는 게 정상이므로, 연속 빈 응답 판단은 세 번째 날짜부터 한다.
+      const KRX_DEADLINE_MIN = 50;   // t0 기준. 잡 제한 60분 − npm ci·여유 (정상 실행은 ~38분)
+      dates.reverse();
+      for (const [di, date] of dates.entries()) {
+        if ((Date.now() - t0) / 60000 > KRX_DEADLINE_MIN) { stopped = `시간 예산 ${KRX_DEADLINE_MIN}분 초과`; break; }
+        if (di >= 2 && nullStreak >= 2) { stopped = 'KRX 연속 2일 응답 없음'; break; }
         const vals = await fetchKrxTradingValue(date.replace(/-/g, ''));
-        if (!vals) continue;
+        if (!vals) { nullStreak++; continue; }
+        nullStreak = 0;
         capDays++;
         const rows = [];
         for (const [code, v] of vals) {
@@ -222,7 +232,7 @@ async function collectStock(s) {
           capRows += Math.min(500, rows.length - i2);
         }
       }
-      console.log('🏛️ KRX 실측 시총·종가: ' + capDays + '일 / ' + capRows + '행');
+      console.log('🏛️ KRX 실측 시총·종가: ' + capDays + '일 / ' + capRows + '행' + (stopped ? ` — 중단(${stopped}), 남은 날짜는 다음 실행(20일 창)에서 다시 채움` : ''));
     } catch (e) {
       console.warn('⚠️ KRX 시총 채우기 실패(수집 자체는 성공):', e.message);
     }
