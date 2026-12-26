@@ -10,6 +10,7 @@
 const fs = require('fs');
 const path = require('path');
 const { isTradingDay, addTradingDays, getTodayDateKST } = require('../backend/marketCalendar');
+const { fetchWithRetry } = require('../backend/retry');
 
 const args = process.argv.slice(2);
 const NO_ALERT = args.includes('--no-alert');
@@ -20,11 +21,11 @@ async function telegram(text) {
   if (NO_ALERT) { console.log('\n[알림 미발송]\n' + text); return; }
   const tok = process.env.TELEGRAM_BOT_TOKEN, chat = process.env.TELEGRAM_CHAT_ID;
   if (!tok || !chat) { console.log('⚠️ 텔레그램 설정 없음 — 콘솔 출력만\n' + text); return; }
-  const res = await fetch(`https://api.telegram.org/bot${tok}/sendMessage`, {
+  const res = await fetchWithRetry(`https://api.telegram.org/bot${tok}/sendMessage`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json; charset=utf-8' },
     body: JSON.stringify({ chat_id: chat, text, parse_mode: 'HTML', disable_web_page_preview: true }),
-  });
+  }, '텔레그램');
   if (!res.ok) throw new Error(`텔레그램 전송 실패 ${res.status}: ${(await res.text()).slice(0, 200)}`);
   console.log('📨 텔레그램 발송');
 }

@@ -27,6 +27,7 @@ require('dotenv').config({ path: require('path').resolve(__dirname, '../.env') }
 const { createClient } = require('@supabase/supabase-js');
 const { orderByPk } = require('../backend/supabasePaging');
 const cal = require('../backend/marketCalendar');
+const { queryWithRetry, fetchWithRetry } = require('../backend/retry');
 
 const args = process.argv.slice(2);
 const DRY = args.includes('--dry');
@@ -61,9 +62,10 @@ const pct = (v) => (v == null ? '—' : (v >= 0 ? '+' : '') + v.toFixed(2) + '%'
 async function fetchAll(table, cols, filter) {
   let out = [], from = 0;
   for (;;) {
-    let q = orderByPk(sb.from(table).select(cols), table).range(from, from + 999);
-    if (filter) q = filter(q);
-    const { data, error } = await q;
+    const { data, error } = await queryWithRetry(() => {
+      const q = orderByPk(sb.from(table).select(cols), table).range(from, from + 999);
+      return filter ? filter(q) : q;
+    }, table);
     if (error) throw new Error(`${table}: ${error.message}`);
     if (!data || !data.length) break;
     out = out.concat(data);
@@ -77,11 +79,11 @@ async function telegram(text) {
   if (NO_ALERT) { console.log('\n[알림 미발송]\n' + text); return; }
   const tok = process.env.TELEGRAM_BOT_TOKEN, chat = process.env.TELEGRAM_CHAT_ID;
   if (!tok || !chat) { console.log('⚠️ 텔레그램 설정 없음 — 콘솔 출력만\n' + text); return; }
-  const res = await fetch(`https://api.telegram.org/bot${tok}/sendMessage`, {
+  const res = await fetchWithRetry(`https://api.telegram.org/bot${tok}/sendMessage`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json; charset=utf-8' },
     body: JSON.stringify({ chat_id: chat, text, parse_mode: 'HTML', disable_web_page_preview: true }),
-  });
+  }, '텔레그램');
   if (!res.ok) console.log(`⚠️ 텔레그램 전송 실패 ${res.status}: ${(await res.text()).slice(0, 200)}`);
   else console.log('📨 텔레그램 발송');
 }
@@ -222,7 +224,8 @@ async function telegram(text) {
 
   // 테이블 존재 확인 (anon 키로는 CREATE TABLE 이 안 된다)
   {
-    const { error } = await sb.from('bonus_issue_signals').select('rcept_no').limit(1);
+    const { error } = await queryWithRetry(
+      () => sb.from('bonus_issue_signals').select('rcept_no').limit(1), 'bonus_issue_signals');
     if (error && /schema cache|does not exist/i.test(error.message)) {
       console.error('\n❌ bonus_issue_signals 테이블이 없습니다.');
       console.error('   Supabase SQL Editor에서 supabase-bonus-signals.sql 을 먼저 실행하세요.');

@@ -21,6 +21,7 @@
  */
 require('dotenv').config({ path: require('path').resolve(__dirname, '../.env') });
 const { createClient } = require('@supabase/supabase-js');
+const { queryWithRetry, fetchWithRetry } = require('../backend/retry');
 
 const args = process.argv.slice(2);
 const arg = (k, d) => { const a = args.find(s => s.startsWith(`--${k}=`)); return a ? a.split('=')[1] : d; };
@@ -59,11 +60,11 @@ async function telegram(text) {
   if (NO_ALERT) { console.log('\n[알림 미발송]\n' + text); return; }
   const tok = process.env.TELEGRAM_BOT_TOKEN, chat = process.env.TELEGRAM_CHAT_ID;
   if (!tok || !chat) { console.log('⚠️ 텔레그램 설정 없음 — 콘솔 출력만\n' + text); return; }
-  const res = await fetch(`https://api.telegram.org/bot${tok}/sendMessage`, {
+  const res = await fetchWithRetry(`https://api.telegram.org/bot${tok}/sendMessage`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json; charset=utf-8' },
     body: JSON.stringify({ chat_id: chat, text, parse_mode: 'HTML', disable_web_page_preview: true }),
-  });
+  }, '텔레그램');
   if (!res.ok) throw new Error(`텔레그램 전송 실패 ${res.status}: ${(await res.text()).slice(0, 200)}`);
   console.log('📨 텔레그램 발송');
 }
@@ -71,16 +72,17 @@ async function telegram(text) {
 (async () => {
   let day = arg('date', '');
   if (!day) {
-    const { data, error } = await sb.from('disclosures').select('rcept_dt').order('rcept_dt', { ascending: false }).limit(1);
+    const { data, error } = await queryWithRetry(
+      () => sb.from('disclosures').select('rcept_dt').order('rcept_dt', { ascending: false }).limit(1), 'disclosures');
     if (error) throw new Error(`disclosures: ${error.message}`);
     day = data?.[0]?.rcept_dt;
   }
   if (!day) { console.log('공시 데이터 없음'); return; }
 
-  const { data: evs, error } = await sb.from('disclosures')
+  const { data: evs, error } = await queryWithRetry(() => sb.from('disclosures')
     .select('rcept_no,rcept_dt,corp_code,corp_name,stock_code,corp_cls,report_nm,report_type')
     .eq('rcept_dt', day).in('report_type', ['A2_자기주식취득', 'A3_주식소각'])
-    .eq('is_amendment', false).eq('is_subsidiary', false).not('stock_code', 'is', null);
+    .eq('is_amendment', false).eq('is_subsidiary', false).not('stock_code', 'is', null), 'disclosures');
   if (error) throw new Error(`disclosures: ${error.message}`);
   const listed = (evs || []).filter(e => ['Y', 'K'].includes(e.corp_cls));   // 코넥스·기타 제외
   console.log(`${day}: 취득·소각 공시 ${listed.length}건 (정정·자회사·비상장·코넥스 제외)`);
@@ -88,9 +90,9 @@ async function telegram(text) {
 
   // 시가총액: 공시일 이하 최근 거래일
   const codes = [...new Set(listed.map(e => e.stock_code))];
-  const { data: caps } = await sb.from('market_flow_daily').select('stock_code,trade_date,krx_market_cap,market_cap')
+  const { data: caps } = await queryWithRetry(() => sb.from('market_flow_daily').select('stock_code,trade_date,krx_market_cap,market_cap')
     .in('stock_code', codes).lte('trade_date', day).gte('trade_date', new Date(Date.parse(day) - 14 * 864e5).toISOString().slice(0, 10))
-    .order('trade_date', { ascending: false });
+    .order('trade_date', { ascending: false }), 'market_flow_daily');
   const capOf = new Map();
   for (const r of caps || []) if (!capOf.has(r.stock_code)) capOf.set(r.stock_code, r.krx_market_cap || r.market_cap || null);
 
